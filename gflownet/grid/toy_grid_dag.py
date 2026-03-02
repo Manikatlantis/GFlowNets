@@ -41,8 +41,10 @@ parser.add_argument('--func', default='corners')
 parser.add_argument("--horizon", default=8, type=int)
 parser.add_argument("--ndim", default=2, type=int)
 
-# MCMC
+# MCMC / MARS
 parser.add_argument("--bufsize", default=16, help="MCMC buffer size", type=int)
+parser.add_argument("--n_dataset_pts", default=10000, type=int,
+                    help="Max dataset size for MARS replay buffer")
 
 # Flownet
 parser.add_argument("--bootstrap_tau", default=0., type=float)

@@ -7,9 +7,10 @@
 1. [The Problem We Tackled](#1-the-problem-we-tackled)
 2. [What GFlowNets Are](#2-what-gflownets-are)
 3. [Step-by-Step: What We Did and Which Files Do What](#3-step-by-step-what-we-did-and-which-files-do-what)
-4. [Training Results](#4-training-results)
+4. [Training Results — FlowNet](#4-training-results--flownet)
 5. [Results Interpretation](#5-results-interpretation)
-6. [Future Improvements](#6-future-improvements)
+6. [Method Comparison: FlowNet vs MARS vs MCMC vs PPO](#6-method-comparison-flownet-vs-mars-vs-mcmc-vs-ppo)
+7. [Future Improvements](#7-future-improvements)
 
 ---
 
@@ -232,7 +233,15 @@ What the script does:
 
 ---
 
-## 4. Training Results
+## 4. Training Results — FlowNet
+
+### Training Curves
+
+![FlowNet training curves](gflownet/training_curves.png)
+
+### Distribution Heatmaps
+
+![FlowNet distribution heatmaps](gflownet/distribution_heatmaps.png)
 
 ### Quantitative Metrics
 
@@ -319,7 +328,85 @@ The GFlowNet objective explicitly avoids this because the **flow conservation co
 
 ---
 
-## 6. Future Improvements
+## 6. Method Comparison: FlowNet vs MARS vs MCMC vs PPO
+
+All four methods were trained on the identical 8×8 `corners` task for 20,000 outer steps each. Results were generated with `compare_methods.py`, which produces the three plots below.
+
+> **PPO note:** PPO's default inner loop (32 epochs × 16 batches = 512 updates per outer step) would take ~40 minutes on CPU. It was run with `--ppo_num_epochs 4 --ppo_epoch_size 4` (16 inner updates/step) to bring wall time in line with the other methods. The mode-collapse behaviour is unchanged.
+
+---
+
+### Training Curves — All Methods
+
+![Method comparison curves](gflownet/comparison_curves.png)
+
+The curves tell the core story immediately:
+
+- **FlowNet** (blue) drops steeply and plateaus near zero — orders of magnitude better than every baseline.
+- **MCMC** (orange) and **MARS** (green) improve in early training but stall around L1 ≈ 0.011–0.012, never converging.
+- **PPO** (pink) barely improves, hovering around L1 ≈ 0.022 throughout — worst of all methods despite visiting the most states.
+
+---
+
+### Learned Distribution Heatmaps — All Methods
+
+![Method comparison heatmaps](gflownet/comparison_heatmaps.png)
+
+Each panel shows the empirical terminal-state distribution the method actually learned to sample from. The leftmost panel is the **true** target distribution.
+
+| Method | What the heatmap shows | Interpretation |
+|---|---|---|
+| **True p\*(x)** | 4 symmetric bright spots at (1,1), (1,6), (6,1), (6,6) | The ideal target — balanced across all 4 corner modes |
+| **FlowNet** | Nearly identical to true p\* | Near-perfect mode coverage; all 4 peaks equally bright |
+| **MARS** | 4 corner spots visible, uneven brightness, diffuse background | Finds all modes but calibration is poor |
+| **MCMC** | 4 spots visible, noisier background mass | Finds modes but mixes slowly; excess probability spread around peaks |
+| **PPO** | 1–2 bright spots, rest dimly lit | Classic **mode collapse** — concentrates on 1–2 corners, neglects the rest |
+
+---
+
+### Absolute Error Maps — All Methods
+
+![Method comparison error maps](gflownet/comparison_error_maps.png)
+
+Each panel shows |p̂(x) − p*(x)| per grid cell on a shared colour scale. Bright = large error.
+
+- **FlowNet**: Uniformly dark — errors are tiny and evenly distributed. No state is badly wrong.
+- **MARS / MCMC**: Moderate brightness at the corner regions — the model finds the right locations but miscalibrates the exact probabilities.
+- **PPO**: Bright patches at the neglected corners (large miss error) and dark patches elsewhere — the textbook mode-collapse signature.
+
+---
+
+### Final Metrics Summary
+
+| Method | Final L1 ↓ | Final KL ↓→0 | Unique states | Total visits |
+|---|---|---|---|---|
+| **FlowNet** | **0.00024** | **−0.00025** | 63 / 64 | 320,016 |
+| MCMC | 0.01136 | −0.393 | 64 / 64 | 176,202 |
+| MARS | 0.01247 | −0.605 | 64 / 64 | 123,928 |
+| PPO | 0.02241 | −4.557 | 63 / 64 | 1,280,064 |
+
+Key takeaways:
+
+- **FlowNet is ~50× more accurate than the next best method** (MCMC) by L1, despite visiting fewer total states.
+- **PPO visits the most states** (1.28M visits from its inner loop) yet is the least accurate — more compute does not help when the objective itself encourages mode collapse.
+- **MCMC and MARS visit all 64 states** (including (7,7) via the backward chain), but cannot correctly calibrate probabilities — they explore the space but do not learn to weight it correctly.
+- **PPO's KL of −4.56** is far from 0. The large magnitude means p̂ ≫ p\* in the 1–2 collapsed modes and p̂ ≪ p\* everywhere else.
+
+---
+
+### Why Each Method Behaves This Way
+
+**FlowNet** directly minimises the flow mismatch at every state transition, explicitly forcing the model to account for *all* reward mass proportionally. The objective is designed from first principles for diverse sampling.
+
+**MCMC (Metropolis-Hastings)** explores by random walk with acceptance ratios. It eventually visits all states but mixes slowly — the chain gets stuck near high-reward states and takes many steps to escape. With only 20k steps the mixing is incomplete, leaving the empirical distribution imprecise.
+
+**MARS (Markov Adaptive Rejection Sampling)** uses a learned proposal to improve MCMC mixing. It explores faster than plain MCMC but the policy learning is not tied to flow conservation, so it also plateaus with residual distributional error.
+
+**PPO** optimises for *maximum* expected reward — a fundamentally different objective to proportional sampling. The entropy bonus (`--ppo_entropy_coef 0.1`) encourages some exploration, but PPO's policy gradient still preferentially increases probability at the highest-reward state found, eventually collapsing. Even with an entropy regulariser, this is structurally insufficient to maintain balanced multimodal coverage.
+
+---
+
+## 7. Future Improvements
 
 ### A. Try the Other Reward Functions
 
@@ -399,4 +486,4 @@ Currently `plot_results.py` only visualises the terminal-state distribution. A u
 
 ---
 
-*This document covers the complete session: cloning the repo, setting up the environment, understanding the code, running a full 20,000-step training run, and interpreting the results.*
+*This document covers the complete session: cloning the repo, setting up the environment, understanding the code, running a full 20,000-step training run, comparing four methods (FlowNet, MARS, MCMC, PPO), and interpreting the results.*

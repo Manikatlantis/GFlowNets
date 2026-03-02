@@ -1,0 +1,19 @@
+# Python virtual environment
+venv/
+
+# Claude Code internal files
+.claude/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+
+# macOS
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
